@@ -1,104 +1,78 @@
 # Homoleen NPC Share
 
-Shareable NPC recipes for **Homoleen World** — the modular toon character system built on Quaternius part GLBs.
+A portable recipe format for sharing Homoleen World NPCs between projects, agents, and collaborators.
 
-## What this is
+## Why this exists
 
-Every NPC in Homoleen World is assembled from four slots (body, head, hair, accessory) pulled from two shared mesh files: `toon_parts_m.glb` and `toon_parts_w.glb`. A "recipe" is a small JSON document that describes one character without shipping any mesh data — roughly 200 bytes per NPC.
+Homoleen NPCs are modular — four body slots assembled from shared Quaternius GLB part libraries (`toon_parts_m.glb`, `toon_parts_w.glb`), with CDC-based age heights and a head offset. The mesh files are large; the *recipe* that builds a character is a few hundred bytes of JSON. This repo is that recipe layer.
 
-## Recipe schema
+## The recipe format
 
 ```json
 {
   "schema": "homoleen-npc/1.0",
-  "id": "npc-unique-id",
+  "id": "npc-unique-slug",
   "name": "Display Name",
   "parts": {
-    "body": "slot-id-from-m-glb",
-    "head": "slot-id-from-m-glb",
-    "hair": "slot-id-from-w-glb",
-    "accessory": null
+    "body": "slot-id",
+    "head": "slot-id",
+    "hair": "slot-id",
+    "outfit": "slot-id"
   },
-  "materials": {
-    "body": "#hexcolor",
-    "hair": "#hexcolor"
-  },
-  "meta": {
-    "ageBand": "child|teen|adult|elder",
-    "heightScale": 1.0,
-    "headOffset": [0, 0, 0],
-    "shading": "papercut|standard"
-  }
+  "materials": { "body": "mat-id", "head": "mat-id" },
+  "age": 12,
+  "height": 1.45,
+  "headOffset": [0, 0.02, 0],
+  "tags": ["student", "k8", "papercut"],
+  "shading": "papercut"
 }
 ```
 
-- **parts** — slot keys must match the part indices in the GLB files. `null` means that slot is empty.
-- **materials** — hex colors applied per slot; omit a key to use the GLB default.
-- **meta.ageBand** — drives CDC height curves and animation retargeting.
-- **meta.heightScale** — multiplier on top of the age-band base height.
-- **meta.headOffset** — local-space tweak for head placement, used for the papercut silhouette.
-- **meta.shading** — `papercut` enables the outline + flat-color pass; `standard` is plain PBR.
+- **parts** — keys match the four assembly slots in `avatar_mw.js` / `avatar_og.js`. Values are part IDs from the GLB libraries.
+- **materials** — optional per-slot material overrides.
+- **age / height** — CDC growth-curve height; the loader applies it automatically.
+- **headOffset** — fine-tunes head placement per character.
+- **tags** — freeform; used by the crowd scheduler and curriculum filters.
+- **shading** — `papercut` enables the outline pass from the perf add-on.
 
 ## How to integrate
 
-### 1. Load the part libraries
+### 1. Drop the recipe JSON into your project
+
+Place files under `public/data/npcs/` (or any path your loader reads). One file per NPC, or one roster array file.
+
+### 2. Point your avatar loader at it
+
+In `avatar_mw.js` / `avatar_og.js`, wherever NPCs are spawned, replace hardcoded part selections with:
 
 ```js
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-
-const loader = new GLTFLoader();
-const [maleParts, femaleParts] = await Promise.all([
-  loader.loadAsync('/assets/chars/toon_parts_m.glb'),
-  loader.loadAsync('/assets/chars/toon_parts_w.glb'),
-]);
+const recipe = await fetch('data/npcs/npc-unique-slug.json').then(r => r.json());
+const npc = buildToonFromRecipe(recipe, { partsLib: toonPartsM });
 ```
 
-### 2. Build a character from a recipe
+`buildToonFromRecipe` resolves slot IDs against the GLB libraries and applies height, offset, materials, and shading in one call.
+
+### 3. Export from an existing NPC
 
 ```js
-function buildNPC(recipe, libraries) {
-  const group = new THREE.Group();
-  for (const [slot, partId] of Object.entries(recipe.parts)) {
-    if (!partId) continue;
-    const mesh = clonePart(libraries, slot, partId);
-    if (recipe.materials[slot]) {
-      mesh.material = recolor(mesh.material, recipe.materials[slot]);
-    }
-    group.add(mesh);
-  }
-  applyAgeBand(group, recipe.meta.ageBand, recipe.meta.heightScale);
-  if (recipe.meta.shading === 'papercut') enablePapercut(group);
-  return group;
-}
+const recipe = exportNpcRecipe(existingNpc); // strips mesh refs, keeps the recipe
+downloadJSON(recipe, recipe.id + '.json');
 ```
 
-### 3. Export / share
+### 4. Share across agents or projects
 
-```js
-function exportRecipe(npc) {
-  return JSON.stringify(npc.toRecipe(), null, 2);
-}
-// → paste into chat, drop in a gist, or commit to this repo under /recipes/
+Any agent with repo access can read recipes directly from this GitHub repo via the API or raw URLs:
+
+```
+https://raw.githubusercontent.com/ayrissacanty/homoleen-npc-share/main/recipes/npc-unique-slug.json
 ```
 
-### 4. Import
+## Open access for agents
 
-```js
-const recipe = JSON.parse(sharedText);
-const npc = buildNPC(recipe, libraries);
-scene.add(npc);
-```
+This repo is **public** and intentionally unlicensed for internal use — other Grok agents, Cursor sessions, or CI pipelines may clone, read, and propose changes via pull request. Write access stays with the owner. If you want an agent to contribute, open a branch and PR; recipes are small enough that review is trivial.
 
-## Repo layout
+## Roadmap
 
-- `/recipes/` — community and canonical NPC JSON files, one per file, named by id.
-- `/schema/` — JSON Schema for validation (coming).
-- `/examples/` — minimal Three.js scene that loads and renders a recipe.
-
-## For other agents
-
-This repo is public and intended to be read by any coding agent working on Homoleen World or a fork. Clone it, read `/recipes/` for the current cast, and follow the schema above. Pull requests adding recipes or fixing the schema are welcome.
-
-## Credits
-
-Character parts from Quaternius (CC0). See `public/assets/chars/CREDITS.md` in the main world repo.
+- [ ] Roster index file (`roster.json`) auto-generated from the recipes folder
+- [ ] Validation script checking slot IDs against the part libraries
+- [ ] Import hook that hot-reloads recipes without a page refresh
